@@ -175,8 +175,9 @@ end
 		elseif _OPTIONS["targetos"]=="asmjs" then
 			targetsuffix "_libretro_emscripten"
 			linkoptions {
-				 "-s DISABLE_EXCEPTION_CATCHING=2",
-				 "-s EXCEPTION_CATCHING_WHITELIST='[\"__ZN15running_machine17start_all_devicesEv\",\"__ZN12cli_frontend7executeEiPPc\"]'",			}
+				"-fwasm-exceptions",
+				"-s SUPPORT_LONGJMP=wasm",
+			}
 		elseif _OPTIONS["targetos"]=="ios-arm" or _OPTIONS["LIBRETRO_IOS"]=="1" then
 			targetsuffix "_libretro_ios"
 			targetextension ".dylib"
