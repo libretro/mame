@@ -27,6 +27,11 @@
 #include "libretro_shared.h"
 #include "libretro_vfs.h"
 
+#include "emuopts.h"
+#include "romload.h"
+
+#include <sys/stat.h>
+
 #define UINT16 uint16_t
 #define INT16 int16_t
 #define UINT32 uint32_t
@@ -344,6 +349,120 @@ static int getGameInfo(const char *gameName, int *rotation, int *driverIndex, bo
    return gameFound;
 }
 
+/* Name of the only machine driver compiled into this core, or nullptr when there are several. */
+static const char *sole_system_name(void)
+{
+   const char *name = nullptr;
+
+   for (int i = 0; i < driver_list::total(); i++)
+   {
+      const char *candidate = driver_list::driver(i).name;
+      if (!strcmp(candidate, "___empty"))
+         continue;
+      if (name)
+         return nullptr;
+      name = candidate;
+   }
+   return name;
+}
+
+/* True when ext (no dot) appears, ignoring case, in a comma-separated extension list. */
+static bool extension_listed(const char *list, const char *ext)
+{
+   size_t len = strlen(ext);
+
+   while (list && *list)
+   {
+      const char *comma = strchr(list, ',');
+      size_t item = comma ? (size_t)(comma - list) : strlen(list);
+      if (item == len && !core_strnicmp(list, ext, len))
+         return true;
+      list = comma ? comma + 1 : nullptr;
+   }
+   return false;
+}
+
+/* Writes "-<brief instance name>" of the driver's first image device that accepts the file's
+ * extension into out. Returns false when no image device takes the extension. */
+static bool media_switch_for_file(const game_driver &driver, const char *path, char *out, size_t size)
+{
+   const char *dot = strrchr(path, '.');
+
+   if (!dot || !dot[1])
+      return false;
+
+   emu_options options;
+   machine_config config(driver, options);
+   for (device_image_interface &image : image_interface_enumerator(config.root_device()))
+   {
+      if (extension_listed(image.file_extensions(), dot + 1))
+      {
+         snprintf(out, size, "-%s", image.brief_instance_name().c_str());
+         return true;
+      }
+   }
+   return false;
+}
+
+#ifdef __EMSCRIPTEN__
+/* Moves ROM files of the driver and its devices that sit loose in dir into dir/<driver name>,
+ * where MAME's ROM search looks for them. Nothing moves when dir already holds the set as a
+ * folder or as a .zip or .7z archive. Emscripten builds only: web frontends such as EmulatorJS
+ * unpack a BIOS archive beside the content in their own in-memory file system, while on other
+ * platforms the files belong to the user. */
+static void adopt_loose_roms(const game_driver &driver, const char *dir)
+{
+   char setdir[RETRO_PATH_MAX];
+   char loose[RETRO_PATH_MAX];
+   char placed[RETRO_PATH_MAX];
+   const char *sep = (dir[0] && dir[strlen(dir) - 1] == '/') ? "" : "/";
+   struct stat st;
+   bool made = false;
+   int moved = 0;
+
+   snprintf(setdir, sizeof(setdir), "%s%s%s", dir, sep, driver.name);
+   if (stat(setdir, &st) == 0)
+      return;
+   snprintf(loose, sizeof(loose), "%s.zip", setdir);
+   if (stat(loose, &st) == 0)
+      return;
+   snprintf(loose, sizeof(loose), "%s.7z", setdir);
+   if (stat(loose, &st) == 0)
+      return;
+
+   emu_options options;
+   machine_config config(driver, options);
+   for (device_t &device : device_enumerator(config.root_device()))
+   {
+      for (const rom_entry *region = rom_first_region(device); region; region = rom_next_region(region))
+      {
+         for (const rom_entry *rom = rom_first_file(region); rom; rom = rom_next_file(rom))
+         {
+            snprintf(loose, sizeof(loose), "%s%s%s", dir, sep, ROM_GETNAME(rom));
+            if (stat(loose, &st) != 0)
+               continue;
+            if (!made)
+            {
+               if (mkdir(setdir, 0777) != 0)
+               {
+                  log_cb(RETRO_LOG_ERROR, "Cannot create %s for loose ROM files\n", setdir);
+                  return;
+               }
+               made = true;
+            }
+            snprintf(placed, sizeof(placed), "%s/%s", setdir, ROM_GETNAME(rom));
+            if (rename(loose, placed) == 0)
+               moved++;
+            else
+               log_cb(RETRO_LOG_ERROR, "Cannot move %s to %s\n", loose, placed);
+         }
+      }
+   }
+   if (moved)
+      log_cb(RETRO_LOG_INFO, "Moved %d loose ROM files into %s\n", moved, setdir);
+}
+#endif
+
 void Extract_AllPath(const char *srcpath)
 {
    if (!srcpath[0])
@@ -609,16 +728,27 @@ static int execute_game(char *path)
    char tmp_dir[4096];
    int gameRot     = 0;
    int driverIndex = 0;
+   bool sole_system_media = false;
    FirstTimeUpdate = 1;
 
    /* Find if the driver exists for MgameName.
     * If not, check if a driver exists for MsystemName.
-    * Otherwise, exit. */
+    * If not, a core built with a single machine treats the content as that machine's media. */
    if (getGameInfo(MgameName, &gameRot, &driverIndex, &arcade) == 0)
    {
       log_cb(RETRO_LOG_ERROR, "Driver not found: %s\n", MgameName);
       if (getGameInfo(MsystemName, &gameRot, &driverIndex, &arcade) == 0)
+      {
+         const char *sole = sole_system_name();
+
          log_cb(RETRO_LOG_ERROR, "System not found: %s\n", MsystemName);
+         if (sole && getGameInfo(sole, &gameRot, &driverIndex, &arcade))
+         {
+            snprintf(MsystemName, sizeof(MsystemName), "%s", sole);
+            sole_system_media = true;
+            log_cb(RETRO_LOG_INFO, "Content is media for %s, the only system in this core\n", sole);
+         }
+      }
    }
 
    /* Handle case where Arcade game exists and game on a System also. */
@@ -638,7 +768,19 @@ static int execute_game(char *path)
 
    if (!boot_to_osd_enable && g_rom_dir[0])
    {
-      if (softlist_enable)
+      if (sole_system_media)
+      {
+         char media[64];
+         const game_driver &driver = driver_list::driver(driverIndex);
+
+#ifdef __EMSCRIPTEN__
+         adopt_loose_roms(driver, g_rom_dir);
+#endif
+         Add_Option(MsystemName);
+         Add_Option(media_switch_for_file(driver, gameName, media, sizeof(media)) ? media : mediaType);
+         Add_Option(gameName);
+      }
+      else if (softlist_enable)
       {
          if (!arcade)
          {
