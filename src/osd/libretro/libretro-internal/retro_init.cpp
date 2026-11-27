@@ -545,6 +545,12 @@ static void Set_Default_Option(void)
    }
 
    Add_Option("-update_in_pause");
+
+#ifdef __EMSCRIPTEN__
+   /* Emscripten builds run recompiled code through the C back end, which is slower than the
+    * CPU cores' own interpreters; a CPU with no interpreter still uses its recompiler. */
+   Add_Option("-nodrc");
+#endif
 }
 
 static void Set_Path_Option(void)
