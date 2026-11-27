@@ -29,7 +29,9 @@
 
 #include "emuopts.h"
 #include "romload.h"
+#include "../frontend/mame/mame.h"
 
+#include <stdio.h>
 #include <sys/stat.h>
 
 #define UINT16 uint16_t
@@ -463,6 +465,126 @@ static void adopt_loose_roms(const game_driver &driver, const char *dir)
 }
 #endif
 
+/* Memory card devices whose card this core keeps in the frontend's save RAM, each with the
+ * exact image size the device accepts. */
+#define MEMCARD_SRAM_MAX 32768
+static const struct
+{
+   const char *device;
+   size_t size;
+} sram_memcards[] = {
+   { "ds6417", 32768 },
+};
+
+/* The inserted card as the frontend sees it, RETRO_MEMORY_SAVE_RAM, which the frontend keeps as
+ * the content's save file. memcard_size is 0 while no card is inserted. */
+uint8_t memcard_sram[MEMCARD_SRAM_MAX];
+size_t memcard_size;
+
+/* Card contents at the last sync, a buffer for reading the image back, and the image file that
+ * MAME's memory card device reads and writes. */
+static uint8_t memcard_shadow[MEMCARD_SRAM_MAX];
+static uint8_t memcard_read[MEMCARD_SRAM_MAX];
+static char memcard_path[RETRO_PATH_MAX];
+
+/* Writes save RAM to the card image file. */
+static bool memcard_write_file(void)
+{
+   FILE *file = fopen(memcard_path, "wb");
+   bool ok = file && fwrite(memcard_sram, 1, memcard_size, file) == memcard_size;
+
+   if (file && fclose(file) != 0)
+      ok = false;
+   if (!ok)
+      log_cb(RETRO_LOG_ERROR, "Cannot write the memory card image %s\n", memcard_path);
+   return ok;
+}
+
+/* Inserts a blank card in the driver's first supported memory card slot: zeroes save RAM,
+ * writes the image file into the save directory and puts the slot's media switch into out.
+ * Returns false, with no card inserted, when the driver has no supported slot or the image
+ * cannot be written. */
+static bool memcard_prepare(const game_driver &driver, char *out, size_t size)
+{
+   const char *dir = (retro_save_directory && retro_save_directory[0]) ? retro_save_directory : ".";
+   const char last = dir[strlen(dir) - 1];
+   const char *sep = (last == '/' || last == slash) ? "" : slash_str;
+   emu_options options;
+   machine_config config(driver, options);
+
+   memcard_size = 0;
+   for (device_image_interface &image : image_interface_enumerator(config.root_device()))
+   {
+      for (const auto &card : sram_memcards)
+      {
+         if (strcmp(image.device().shortname(), card.device))
+            continue;
+         snprintf(memcard_path, sizeof(memcard_path), "%s%s%s-memcard.bin", dir, sep, driver.name);
+         memcard_size = card.size;
+         memset(memcard_sram, 0, sizeof(memcard_sram));
+         memcpy(memcard_shadow, memcard_sram, memcard_size);
+         if (!memcard_write_file())
+         {
+            memcard_size = 0;
+            return false;
+         }
+         snprintf(out, size, "-%s", image.instance_name().c_str());
+         log_cb(RETRO_LOG_INFO, "Memory card %s inserted, kept in save RAM\n", memcard_path);
+         return true;
+      }
+   }
+   return false;
+}
+
+/* Frontend to card, before a frame: save RAM the frontend changed, as when it loads a save, is
+ * written to the image, and the card is reinserted so MAME reads the new contents. */
+void memcard_sync_in(void)
+{
+   if (!memcard_size || !memcmp(memcard_sram, memcard_shadow, memcard_size))
+      return;
+   if (!memcard_write_file())
+      return;
+   memcpy(memcard_shadow, memcard_sram, memcard_size);
+
+   running_machine *machine = mame_machine_manager::instance() ? mame_machine_manager::instance()->machine() : nullptr;
+   if (!machine)
+      return;
+   for (device_image_interface &image : image_interface_enumerator(machine->root_device()))
+   {
+      for (const auto &card : sram_memcards)
+      {
+         if (strcmp(image.device().shortname(), card.device))
+            continue;
+         image.unload();
+         auto [err, message] = image.load(memcard_path);
+         if (err)
+            log_cb(RETRO_LOG_ERROR, "Reinserting the memory card %s failed: %s\n", memcard_path, message.c_str());
+         return;
+      }
+   }
+}
+
+/* Card to frontend, after a frame: writes MAME made to the card image are copied into save RAM. */
+void memcard_sync_out(void)
+{
+   if (!memcard_size)
+      return;
+
+   FILE *file = fopen(memcard_path, "rb");
+   if (!file)
+   {
+      log_cb(RETRO_LOG_ERROR, "Cannot read the memory card image %s\n", memcard_path);
+      return;
+   }
+   size_t got = fread(memcard_read, 1, memcard_size, file);
+   fclose(file);
+   if (got == memcard_size && memcmp(memcard_read, memcard_shadow, memcard_size))
+   {
+      memcpy(memcard_shadow, memcard_read, memcard_size);
+      memcpy(memcard_sram, memcard_read, memcard_size);
+   }
+}
+
 void Extract_AllPath(const char *srcpath)
 {
    if (!srcpath[0])
@@ -730,6 +852,7 @@ static int execute_game(char *path)
    int driverIndex = 0;
    bool sole_system_media = false;
    FirstTimeUpdate = 1;
+   memcard_size = 0;
 
    /* Find if the driver exists for MgameName.
     * If not, check if a driver exists for MsystemName.
@@ -771,6 +894,7 @@ static int execute_game(char *path)
       if (sole_system_media)
       {
          char media[64];
+         char card[64];
          const game_driver &driver = driver_list::driver(driverIndex);
 
 #ifdef __EMSCRIPTEN__
@@ -779,6 +903,11 @@ static int execute_game(char *path)
          Add_Option(MsystemName);
          Add_Option(media_switch_for_file(driver, gameName, media, sizeof(media)) ? media : mediaType);
          Add_Option(gameName);
+         if (memcard_prepare(driver, card, sizeof(card)))
+         {
+            Add_Option(card);
+            Add_Option(memcard_path);
+         }
       }
       else if (softlist_enable)
       {
