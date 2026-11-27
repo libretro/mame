@@ -664,7 +664,10 @@ void render_load_msdib(bitmap_argb32 &bitmap, util::random_read &file) noexcept
     bitmap
 -------------------------------------------------*/
 
-void render_load_jpeg(bitmap_argb32 &bitmap, util::random_read &file) noexcept
+// libjpeg's error exit longjmps to the setjmp below, so this function must not be noexcept:
+// with WebAssembly exception handling a longjmp is an exception, and one that lands in a
+// noexcept function terminates the program.
+static void load_jpeg(bitmap_argb32 &bitmap, util::random_read &file)
 {
 	// deallocate previous bitmap
 	bitmap.reset();
@@ -747,6 +750,11 @@ cleanup:
 			std::free(buffer[0]);
 		std::free(buffer);
 	}
+}
+
+void render_load_jpeg(bitmap_argb32 &bitmap, util::random_read &file) noexcept
+{
+	load_jpeg(bitmap, file);
 }
 
 
@@ -917,6 +925,33 @@ static bool copy_png_alpha_to_bitmap(bitmap_argb32 &bitmap, const util::png_info
 }
 
 
+// True when libjpeg can read a JPEG header from the file; leaves the file at its start.
+// libjpeg's error exit longjmps to the setjmp below, so this function must not be noexcept:
+// with WebAssembly exception handling a longjmp is an exception, and one that lands in a
+// noexcept function terminates the program.
+static bool detect_jpeg(util::random_read &file)
+{
+	jpeg_decompress_struct cinfo;
+	jpeg_setjmp_error_mgr jerr;
+	cinfo.err = &jerr;
+	if (setjmp(jerr.m_jump_buffer)) // setjmp must be used in control expression
+		goto notjpeg; // use goto to ensure longjmp can't cross an initialisation
+
+	jpeg_create_decompress(&cinfo);
+	cinfo.mem->max_memory_to_use = 128 * 1024 * 1024;
+	jpeg_corefile_source::source(&cinfo, file);
+	jpeg_read_header(&cinfo, TRUE);
+	jpeg_destroy_decompress(&cinfo);
+	file.seek(0, SEEK_SET); // TODO: check error return
+	return true;
+
+notjpeg:
+	jpeg_destroy_decompress(&cinfo);
+	file.seek(0, SEEK_SET);
+	return false;
+}
+
+
 /*-------------------------------------------------
     render_detect_image - detect image format
 -------------------------------------------------*/
@@ -932,25 +967,8 @@ ru_imgformat render_detect_image(util::random_read &file) noexcept
 	}
 
 	// JPEG: attempt to read header with libjpeg
-	{
-		jpeg_decompress_struct cinfo;
-		jpeg_setjmp_error_mgr jerr;
-		cinfo.err = &jerr;
-		if (setjmp(jerr.m_jump_buffer)) // setjmp must be used in control expression
-			goto notjpeg; // use goto to ensure longjmp can't cross an initialisation
-
-		jpeg_create_decompress(&cinfo);
-		cinfo.mem->max_memory_to_use = 128 * 1024 * 1024;
-		jpeg_corefile_source::source(&cinfo, file);
-		jpeg_read_header(&cinfo, TRUE);
-		jpeg_destroy_decompress(&cinfo);
-		file.seek(0, SEEK_SET); // TODO: check error return
+	if (detect_jpeg(file))
 		return RENDUTIL_IMGFORMAT_JPEG;
-
-	notjpeg:
-		jpeg_destroy_decompress(&cinfo);
-		file.seek(0, SEEK_SET);
-	}
 
 	// Microsoft DIB: check for valid header
 	{
