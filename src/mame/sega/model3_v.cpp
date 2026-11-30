@@ -1278,6 +1278,22 @@ void model3_state::real3d_vrom_texture_dma(uint32_t src, uint32_t dst, int lengt
 	address_space &space = m_maincpu->space(AS_PROGRAM);
 	if ((dst & 0xff) == 0)
 	{
+		if (m_step == 0x10)
+		{
+			// step 1.0 takes one word per texture: the VROM word address of a block holding the
+			// record length, the texture header and the texels
+			for (int i = 0; i < length; i += 4)
+			{
+				uint32_t address = space.read_dword(src + i);
+				if (byteswap)
+					address = BYTE_REVERSE32(address);
+				address &= 0x00ffffff;
+				if (address + 2 < (0x4000000 / 4))
+					real3d_upload_texture(m_vrom[address + 1], &m_vrom[address + 2]);
+			}
+			return;
+		}
+
 		for (int i=0; i < length; i+=12)
 		{
 			uint32_t address = space.read_dword(src+i+0);
