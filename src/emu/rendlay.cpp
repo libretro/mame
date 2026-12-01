@@ -51,6 +51,9 @@
 #include "logmacro.h"
 
 
+#ifdef __LIBRETRO__
+#define LIBRETRO_SHIFTER_HACK
+#endif
 
 /***************************************************************************
     STANDARD LAYOUTS
@@ -2133,6 +2136,13 @@ protected:
 	virtual void draw_aligned(running_machine &machine, bitmap_argb32 &dest, const rectangle &bounds, int state) override
 	{
 		render_color const c(color(state));
+
+#ifdef LIBRETRO_SHIFTER_HACK
+		// skip red border
+		if ((int)(c.r * 100) == 85 && (int)(c.g * 100) == 40 && (int)(c.b * 100) == 30)
+		    return;
+#endif
+
 		if (1.0f <= c.a)
 		{
 			// optimise opaque pixels
@@ -2178,8 +2188,15 @@ public:
 	// overrides
 	virtual void draw(running_machine &machine, bitmap_argb32 &dest, int state) override
 	{
+#ifdef LIBRETRO_SHIFTER_HACK
+		// change red circle to white
+		render_color c(color(state));
+		if ((int)(c.r * 100) == 85 && (int)(c.g * 100) == 40 && (int)(c.b * 100) == 30)
+		    c.r = c.g = c.b = 1.0;
+#else
 		// compute premultiplied color
 		render_color const c(color(state));
+#endif
 		u32 const f(rgb_t(u8(c.r * 255), u8(c.g * 255), u8(c.b * 255)));
 		u32 const a(c.a * 255.0F);
 		u32 const r(c.r * (255.0F * 255.0F) * a);
@@ -2469,6 +2486,11 @@ public:
 		: component(env, compnode)
 	{
 		m_string = env.get_attribute_string(compnode, "string");
+#ifdef LIBRETRO_SHIFTER_HACK
+		// shorten labels to first char
+		if (!m_string.compare("HIGH") || !m_string.compare("LOW"))
+		   m_string = m_string.substr(0, 1);
+#endif
 		m_textalign = env.get_attribute_int(compnode, "align", 0);
 	}
 
