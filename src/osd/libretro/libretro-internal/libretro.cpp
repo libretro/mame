@@ -58,6 +58,12 @@ const char *retro_save_directory;
 const char *retro_system_directory;
 const char *retro_content_directory;
 
+/* The inserted memory card, kept in save RAM by retro_init.cpp; memcard_size is 0 without one. */
+extern uint8_t memcard_sram[];
+extern size_t memcard_size;
+void memcard_sync_in(void);
+void memcard_sync_out(void);
+
 //FIXME: re-add way to handle 16/32 bit
 #ifdef M16B
 uint16_t videoBuffer[4096*3072];
@@ -897,8 +903,10 @@ void retro_run(void)
       update_runtime_variables(false);
    }
 
+   memcard_sync_in();
    if (!retro_pause)
       retro_main_loop();
+   memcard_sync_out();
    RLOOP = 1;
 
    /* Automatic loading fast-forward */
@@ -963,6 +971,8 @@ bool retro_load_game(const struct retro_game_info *info)
    if (info)
    {
       extract_directory(g_rom_dir, info->path, sizeof(g_rom_dir));
+      if (!g_rom_dir[0] && info->path[0] == '/')
+         strcpy(g_rom_dir, "/");
       strcpy(RPATH, info->path);
    }
 
@@ -1080,6 +1090,9 @@ void *retro_get_memory_data(unsigned type)
    void *best_match3 = NULL;
    int space_index   = 0;
 
+   if (type == RETRO_MEMORY_SAVE_RAM)
+      return memcard_size ? memcard_sram : NULL;
+
    /* Eventually the RA cheat system can be updated to accommodate multiple memory
     * locations, but for now this does a pretty good job for MAME since most of the machines
     * have a single primary RAM segment that is marked read/write as AMH_RAM.
@@ -1126,6 +1139,9 @@ size_t retro_get_memory_size(unsigned type)
    size_t best_match2 = 0;
    size_t best_match3 = 0;
    int space_index    = 0;
+
+   if (type == RETRO_MEMORY_SAVE_RAM)
+      return memcard_size;
 
    if (     type == RETRO_MEMORY_SYSTEM_RAM
          && mame_machine_manager::instance() != NULL
