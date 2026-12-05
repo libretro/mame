@@ -164,8 +164,19 @@ else
 		targetextension ".html"
 end
 	-- BEGIN libretro overrides to MAME's GENie build
+	if _OPTIONS["LIBRETRO_STATIC"]=="1" then
+		-- for the whole project: genie picks the archive rule by the project's
+		-- kind, and with it set only in a configuration ar got no objects
+		configuration { }
+			kind "StaticLib"
+	end
 	configuration { "libretro*" }
-		kind "SharedLib"	
+		if _OPTIONS["LIBRETRO_STATIC"]=="1" then
+			-- only this project's objects: Makefile.libretro adds the other libraries
+			kind "StaticLib"
+		else
+			kind "SharedLib"
+		end
 		targetsuffix "_libretro"
 		if _OPTIONS["targetos"]=="android" then
 			targetsuffix "_libretro_android"

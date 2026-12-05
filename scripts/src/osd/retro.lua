@@ -166,6 +166,7 @@ project ("ocore_" .. _OPTIONS["osd"])
 		SYNC_IMPLEMENTATION = "ntc"
 	end
 	files {
+		MAME_DIR .. "src/osd/libretro/switch/switch_stubs.cpp",
 		MAME_DIR .. "src/osd/modules/lib/osdlib_retro.cpp",
 		MAME_DIR .. "src/osd/osdcore.cpp",
 		MAME_DIR .. "src/osd/osdcore.h",

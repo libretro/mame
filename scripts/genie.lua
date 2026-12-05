@@ -432,6 +432,11 @@ newoption {
 }
 
 newoption {
+	trigger = "LIBRETRO_STATIC",
+	description = "Build the libretro core as a static library (consoles that link it into RetroArch)"
+}
+
+newoption {
 	trigger = "LIBRETRO_OSX_ARM64",
 	description = "Specify cross compile OSX for arm64 target when building using libretro"
 }
