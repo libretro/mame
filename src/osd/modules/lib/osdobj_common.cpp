@@ -369,7 +369,11 @@ void osd_common_t::register_options()
 
 	REGISTER_MODULE(m_mod_man, OUTPUT_NONE);
 	REGISTER_MODULE(m_mod_man, OUTPUT_CONSOLE);
+	// Not on Switch 2 (libounce): the core stopped while this module set up
+	// its asio contexts, and nothing there would connect to it
+#ifndef __SWITCH2__
 	REGISTER_MODULE(m_mod_man, OUTPUT_NETWORK);
+#endif
 #ifndef __LIBRETRO__
 	REGISTER_MODULE(m_mod_man, OUTPUT_WIN32);
 #endif
