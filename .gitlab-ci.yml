@@ -199,7 +199,7 @@ android-armeabi-v7a:
     - /^libretro/mame.*$/
 
 # Android ARMv7a (mess)
-android-armeabi-v7a:
+android-armeabi-v7a-mess:
   extends:
     - .libretro-android-make-armeabi-v7a
     - .core-defs
