@@ -303,6 +303,48 @@ ifneq (,$(or $(findstring webos,$(CROSS_COMPILE)),$(findstring starfish,$(CROSS_
     BUILDFLAGS += OPTIMIZE=s
 endif
 
+# Nintendo Switch 2 (libounce): a shared object, made into an NRO by elf2nro.
+# Built like Linux with devkitA64's newlib GCC; libounce has no libdl, librt or
+# libutil, so empty ones (libounce/stubs) stand in for genie's -ldl -lrt -lutil.
+# switch2vars.sh with OUNCE_SHARED=1 (the buildbot) has the shared specs in
+# LDFLAGS, which the generated makefiles append.
+ifeq ($(platform),libounce)
+	LIBRETRO_CPU :=
+	FORCE_DRC_C_BACKEND := 1
+	PTR64 := 1
+	include $(DEVKITPRO)/libounce/switch2_cpu.mk
+	TOOLCHAIN_PREFIX = $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
+	PLATFLAGS += NOASM=1 ARCHITECTURE= USE_QTDEBUG=0 PLATFORM=arm64 TARGETOS=linux
+	PLATFLAGS += OVERRIDE_CC=$(TOOLCHAIN_PREFIX)gcc OVERRIDE_CXX=$(TOOLCHAIN_PREFIX)g++
+	PLATFLAGS += OVERRIDE_LD=$(TOOLCHAIN_PREFIX)ld OVERRIDE_AR=$(TOOLCHAIN_PREFIX)ar
+	PLATFLAGS += CROSS_BUILD=1 DONT_USE_NETWORK=1 NO_OPENGL=1
+	ARCHOPTS := $(SWITCH2_CPU) -mtp=soft -ftls-model=initial-exec -include $(CURDIR)/src/osd/libretro/switch/switch_compat.h -I$(CURDIR)/src/osd/libretro/switch/include -DSDLMAME_NO64BITIO -DASIO_DISABLE_SERIAL_PORT -D__SWITCH__ -D__SWITCH2__ -I$(DEVKITPRO)/libounce/include -idirafter $(DEVKITPRO)/portlibs/switch2/include
+	# switch2vars.sh puts the portlibs into CPPFLAGS as -I, which genie's
+	# makefiles place before MAME's own: their png.h and FLAC would replace
+	# MAME's. Searched after MAME's include paths they can't.
+	export CPPFLAGS := $(subst -I,-idirafter ,$(CPPFLAGS))
+	SWITCH2_SPECS := $(if $(findstring switch_shared.specs,$(LDFLAGS)),,-specs=$(DEVKITPRO)/libounce/switch_shared.specs)
+	# the frontend loads a core only if its DT_SONAME is the .nro's file name
+	BUILDFLAGS += LDOPTS="$(SWITCH2_SPECS) -L$(CURDIR)/libounce/stubs -Wl,-Bsymbolic -Wl,-soname,mame_libretro_libounce.nro"
+	BUILDFLAGS += OPTIMIZE=2
+endif
+
+# Nintendo Switch (libnx): a static library that RetroArch links in. Built
+# like the Switch 2 one; libnx_combine merges the core's own archive with every
+# library genie built into mame_libretro_libnx.a.
+ifeq ($(platform),libnx)
+	LIBRETRO_CPU :=
+	FORCE_DRC_C_BACKEND := 1
+	PTR64 := 1
+	TOOLCHAIN_PREFIX = $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
+	PLATFLAGS += NOASM=1 ARCHITECTURE= USE_QTDEBUG=0 PLATFORM=arm64 TARGETOS=linux LIBRETRO_STATIC=1
+	PLATFLAGS += OVERRIDE_CC=$(TOOLCHAIN_PREFIX)gcc OVERRIDE_CXX=$(TOOLCHAIN_PREFIX)g++
+	PLATFLAGS += OVERRIDE_LD=$(TOOLCHAIN_PREFIX)ld OVERRIDE_AR=$(TOOLCHAIN_PREFIX)ar
+	PLATFLAGS += CROSS_BUILD=1 DONT_USE_NETWORK=1 NO_OPENGL=1
+	ARCHOPTS := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -ftls-model=local-exec -include $(CURDIR)/src/osd/libretro/switch/switch_compat.h -I$(CURDIR)/src/osd/libretro/switch/include -DSDLMAME_NO64BITIO -DASIO_DISABLE_SERIAL_PORT -D__SWITCH__ -DHAVE_LIBNX -I$(DEVKITPRO)/libnx/include -idirafter $(DEVKITPRO)/portlibs/switch/include
+	BUILDFLAGS += OPTIMIZE=2
+endif
+
 ifneq ($(LIBRETRO_CPU),)
 	PLATFLAGS += LIBRETRO_CPU=$(LIBRETRO_CPU)
 endif
@@ -346,7 +388,30 @@ MAKEFILE :=
 all: build
 
 build:
+ifneq ($(filter libounce libnx,$(platform)),)
+	# GENie, a tool of the host, first: the console's ARCHOPTS and the
+	# toolchain's flags are not for it
+	env -u ARCHOPTS -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS -u LIBS $(MAKE) -f makefile 3rdparty/genie/bin/linux/genie
+endif
+ifeq ($(platform),libounce)
+	mkdir -p libounce/stubs
+	for l in dl rt util pthread; do $(TOOLCHAIN_PREFIX)ar rcs libounce/stubs/lib$$l.a; done
+endif
 	$(MAKE) $(BUILDFLAGS) $(PLATFLAGS) $(TARGETFLAGS)
+ifeq ($(platform),libnx)
+	$(MAKE) -f Makefile.libretro platform=libnx libnx_combine
+endif
+
+# ar's MRI ADDLIB keeps members whose names repeat across the libraries,
+# which extracting them into one directory would not
+libnx_combine:
+	rm -f mame_libretro_libnx.a
+	core=$$(find . -name "*_libretro.a" ! -name mame_libretro_libnx.a | head -1); echo "core: $$core"; \
+	{ echo "CREATE mame_libretro_libnx.a"; echo "ADDLIB $$core"; \
+	  find build libretro -name "*.a" 2>/dev/null | sort | sed "s/^/ADDLIB /"; echo "SAVE"; echo "END"; } | tee libnx_combine.mri | $(TOOLCHAIN_PREFIX)ar -M
+	grep -c ADDLIB libnx_combine.mri
+	$(TOOLCHAIN_PREFIX)ranlib mame_libretro_libnx.a
+	ls -la mame_libretro_libnx.a
 
 vs2019:
 	$(MAKE) $(BUILDFLAGS) $(PLATFLAGS) $(TARGETFLAGS) vs2019
@@ -354,4 +419,4 @@ vs2019:
 clean:
 	$(MAKE) $(BUILDFLAGS) $(PLATFLAGS) $(TARGETFLAGS) clean
 
-.PHONY: all build clean vs2019
+.PHONY: all build clean vs2019 libnx_combine

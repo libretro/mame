@@ -63,6 +63,10 @@ include:
   # # PlayStation Vita
   # - project: 'libretro-infrastructure/ci-templates'
   #   file: '/vita-static.yml'
+
+  # Nintendo Switch 2
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/libounce-make.yml'
   
   # tvOS (AppleTV)
   - project: 'libretro-infrastructure/ci-templates'
@@ -313,6 +317,12 @@ libretro-build-tvos-arm64:
 #   extends:
 #     - .libretro-libnx-static-retroarch-master
 #     - .core-defs
+
+# Nintendo Switch 2
+libretro-build-libounce-aarch64:
+  extends:
+    - .libretro-libounce-make-aarch64
+    - .core-defs
 
 # # PlayStation Vita
 # libretro-build-vita:
