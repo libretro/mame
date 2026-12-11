@@ -25,6 +25,14 @@
 #define SDLMAME_DARWIN 1
 #endif /* __APPLE__ */
 
+#if defined(__ANDROID__)
+// PAGE_MASK may already be defined in bits.h on ARM Android, which can cause conflicts
+#include <sys/time.h>
+#ifdef PAGE_MASK
+#undef PAGE_MASK
+#endif
+#endif
+
 #ifdef SDLMAME_UNIX
 
 #if defined(__sun__) && defined(__svr4__)
