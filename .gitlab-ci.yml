@@ -199,19 +199,19 @@ android-armeabi-v7a:
     - /^libretro/mame.*$/
 
 # Android ARMv7a (mess)
-android-armeabi-v7a-mess:
-  extends:
-    - .libretro-android-make-armeabi-v7a
-    - .core-defs
-  variables:
-    TARGET:    mame
-    SUBTARGET: mess
-    CORENAME:  mamemess
-  cache:
-    <<: *global_cache
-  only:
-    - master
-    - /^libretro/mame.*$/
+#android-armeabi-v7a-mess:
+#  extends:
+#    - .libretro-android-make-armeabi-v7a
+#    - .core-defs
+#  variables:
+#    TARGET:    mame
+#    SUBTARGET: mess
+#    CORENAME:  mamemess
+#  cache:
+#    <<: *global_cache
+#  only:
+#    - master
+#    - /^libretro/mame.*$/
 
 # Android ARMv8a
 android-arm64-v8a:
