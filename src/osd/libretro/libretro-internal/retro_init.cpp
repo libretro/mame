@@ -12,6 +12,7 @@
 #include "ui/uimain.h"
 #include "uiinput.h"
 #include "drivenum.h"
+#include "emuopts.h"
 #include "corestr.h"
 #include "path.h"
 
@@ -481,6 +482,26 @@ static void Set_Rotation_Option(int gameRot)
    }
 }
 
+#ifdef __EMSCRIPTEN__
+/* True when the system has a CPU that keeps its recompiler in a browser build: a SHARC, whose
+ * interpreter fails the power-on test of Konami's GTI Club. Device short names, not classes, so
+ * builds without that CPU still link; a name with no driver keeps the interpreter default. */
+static bool system_keeps_recompilers(const char *name)
+{
+   static const char *const keep[] = { "adsp21060", "adsp21062" };
+   int const index = driver_list::find(name);
+   if (index < 0)
+      return false;
+   emu_options options;
+   machine_config const config(driver_list::driver(index), options);
+   for (device_t &device : device_enumerator(config.root_device()))
+      for (const char *type : keep)
+         if (!strcmp(device.shortname(), type))
+            return true;
+   return false;
+}
+#endif
+
 static void Set_Default_Option(void)
 {
    /* some hardcoded default options. */
@@ -545,6 +566,15 @@ static void Set_Default_Option(void)
    }
 
    Add_Option("-update_in_pause");
+
+#ifdef __EMSCRIPTEN__
+   /* Emscripten builds run recompiled code through the C back end, which is slower than the
+    * CPU cores' own interpreters, so the interpreters are the default unless the system keeps its
+    * recompilers (system_keeps_recompilers); a CPU with no interpreter still uses its recompiler,
+    * and -drc or -nodrc in a .cmd file overrides either default. */
+   if (!system_keeps_recompilers(MgameName))
+      Add_Option("-nodrc");
+#endif
 }
 
 static void Set_Path_Option(void)
