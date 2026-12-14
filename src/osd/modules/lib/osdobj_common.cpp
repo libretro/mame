@@ -369,7 +369,9 @@ void osd_common_t::register_options()
 
 	REGISTER_MODULE(m_mod_man, OUTPUT_NONE);
 	REGISTER_MODULE(m_mod_man, OUTPUT_CONSOLE);
+#ifndef __SWITCH2__
 	REGISTER_MODULE(m_mod_man, OUTPUT_NETWORK);
+#endif
 #ifndef __LIBRETRO__
 	REGISTER_MODULE(m_mod_man, OUTPUT_WIN32);
 #endif
