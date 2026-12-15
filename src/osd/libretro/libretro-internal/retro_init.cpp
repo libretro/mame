@@ -27,6 +27,13 @@
 #include "libretro_shared.h"
 #include "libretro_vfs.h"
 
+#include "emuopts.h"
+#include "romload.h"
+#include "../frontend/mame/mame.h"
+
+#include <stdio.h>
+#include <sys/stat.h>
+
 #define UINT16 uint16_t
 #define INT16 int16_t
 #define UINT32 uint32_t
@@ -344,6 +351,240 @@ static int getGameInfo(const char *gameName, int *rotation, int *driverIndex, bo
    return gameFound;
 }
 
+/* Name of the only machine driver compiled into this core, or nullptr when there are several. */
+static const char *sole_system_name(void)
+{
+   const char *name = nullptr;
+
+   for (int i = 0; i < driver_list::total(); i++)
+   {
+      const char *candidate = driver_list::driver(i).name;
+      if (!strcmp(candidate, "___empty"))
+         continue;
+      if (name)
+         return nullptr;
+      name = candidate;
+   }
+   return name;
+}
+
+/* True when ext (no dot) appears, ignoring case, in a comma-separated extension list. */
+static bool extension_listed(const char *list, const char *ext)
+{
+   size_t len = strlen(ext);
+
+   while (list && *list)
+   {
+      const char *comma = strchr(list, ',');
+      size_t item = comma ? (size_t)(comma - list) : strlen(list);
+      if (item == len && !core_strnicmp(list, ext, len))
+         return true;
+      list = comma ? comma + 1 : nullptr;
+   }
+   return false;
+}
+
+/* Writes "-<brief instance name>" of the driver's first image device that accepts the file's
+ * extension into out. Returns false when no image device takes the extension. */
+static bool media_switch_for_file(const game_driver &driver, const char *path, char *out, size_t size)
+{
+   const char *dot = strrchr(path, '.');
+
+   if (!dot || !dot[1])
+      return false;
+
+   emu_options options;
+   machine_config config(driver, options);
+   for (device_image_interface &image : image_interface_enumerator(config.root_device()))
+   {
+      if (extension_listed(image.file_extensions(), dot + 1))
+      {
+         snprintf(out, size, "-%s", image.brief_instance_name().c_str());
+         return true;
+      }
+   }
+   return false;
+}
+
+#ifdef __EMSCRIPTEN__
+/* Moves ROM files of the driver and its devices that sit loose in dir into dir/<driver name>,
+ * where MAME's ROM search looks for them. Nothing moves when dir already holds the set as a
+ * folder or as a .zip or .7z archive. Emscripten builds only: web frontends such as EmulatorJS
+ * unpack a BIOS archive beside the content in their own in-memory file system, while on other
+ * platforms the files belong to the user. */
+static void adopt_loose_roms(const game_driver &driver, const char *dir)
+{
+   char setdir[RETRO_PATH_MAX];
+   char loose[RETRO_PATH_MAX];
+   char placed[RETRO_PATH_MAX];
+   const char *sep = (dir[0] && dir[strlen(dir) - 1] == '/') ? "" : "/";
+   struct stat st;
+   bool made = false;
+   int moved = 0;
+
+   snprintf(setdir, sizeof(setdir), "%s%s%s", dir, sep, driver.name);
+   if (stat(setdir, &st) == 0)
+      return;
+   snprintf(loose, sizeof(loose), "%s.zip", setdir);
+   if (stat(loose, &st) == 0)
+      return;
+   snprintf(loose, sizeof(loose), "%s.7z", setdir);
+   if (stat(loose, &st) == 0)
+      return;
+
+   emu_options options;
+   machine_config config(driver, options);
+   for (device_t &device : device_enumerator(config.root_device()))
+   {
+      for (const rom_entry *region = rom_first_region(device); region; region = rom_next_region(region))
+      {
+         for (const rom_entry *rom = rom_first_file(region); rom; rom = rom_next_file(rom))
+         {
+            snprintf(loose, sizeof(loose), "%s%s%s", dir, sep, ROM_GETNAME(rom));
+            if (stat(loose, &st) != 0)
+               continue;
+            if (!made)
+            {
+               if (mkdir(setdir, 0777) != 0)
+               {
+                  log_cb(RETRO_LOG_ERROR, "Cannot create %s for loose ROM files\n", setdir);
+                  return;
+               }
+               made = true;
+            }
+            snprintf(placed, sizeof(placed), "%s/%s", setdir, ROM_GETNAME(rom));
+            if (rename(loose, placed) == 0)
+               moved++;
+            else
+               log_cb(RETRO_LOG_ERROR, "Cannot move %s to %s\n", loose, placed);
+         }
+      }
+   }
+   if (moved)
+      log_cb(RETRO_LOG_INFO, "Moved %d loose ROM files into %s\n", moved, setdir);
+}
+#endif
+
+/* Memory card devices whose card this core keeps in the frontend's save RAM, each with the
+ * exact image size the device accepts. */
+#define MEMCARD_SRAM_MAX 32768
+static const struct
+{
+   const char *device;
+   size_t size;
+} sram_memcards[] = {
+   { "ds6417", 32768 },
+};
+
+/* The inserted card as the frontend sees it, RETRO_MEMORY_SAVE_RAM, which the frontend keeps as
+ * the content's save file. memcard_size is 0 while no card is inserted. */
+uint8_t memcard_sram[MEMCARD_SRAM_MAX];
+size_t memcard_size;
+
+/* Card contents at the last sync, a buffer for reading the image back, and the image file that
+ * MAME's memory card device reads and writes. */
+static uint8_t memcard_shadow[MEMCARD_SRAM_MAX];
+static uint8_t memcard_read[MEMCARD_SRAM_MAX];
+static char memcard_path[RETRO_PATH_MAX];
+
+/* Writes save RAM to the card image file. */
+static bool memcard_write_file(void)
+{
+   FILE *file = fopen(memcard_path, "wb");
+   bool ok = file && fwrite(memcard_sram, 1, memcard_size, file) == memcard_size;
+
+   if (file && fclose(file) != 0)
+      ok = false;
+   if (!ok)
+      log_cb(RETRO_LOG_ERROR, "Cannot write the memory card image %s\n", memcard_path);
+   return ok;
+}
+
+/* Inserts a blank card in the driver's first supported memory card slot: zeroes save RAM,
+ * writes the image file into the save directory and puts the slot's media switch into out.
+ * Returns false, with no card inserted, when the driver has no supported slot or the image
+ * cannot be written. */
+static bool memcard_prepare(const game_driver &driver, char *out, size_t size)
+{
+   const char *dir = (retro_save_directory && retro_save_directory[0]) ? retro_save_directory : ".";
+   const char last = dir[strlen(dir) - 1];
+   const char *sep = (last == '/' || last == slash) ? "" : slash_str;
+   emu_options options;
+   machine_config config(driver, options);
+
+   memcard_size = 0;
+   for (device_image_interface &image : image_interface_enumerator(config.root_device()))
+   {
+      for (const auto &card : sram_memcards)
+      {
+         if (strcmp(image.device().shortname(), card.device))
+            continue;
+         snprintf(memcard_path, sizeof(memcard_path), "%s%s%s-memcard.bin", dir, sep, driver.name);
+         memcard_size = card.size;
+         memset(memcard_sram, 0, sizeof(memcard_sram));
+         memcpy(memcard_shadow, memcard_sram, memcard_size);
+         if (!memcard_write_file())
+         {
+            memcard_size = 0;
+            return false;
+         }
+         snprintf(out, size, "-%s", image.instance_name().c_str());
+         log_cb(RETRO_LOG_INFO, "Memory card %s inserted, kept in save RAM\n", memcard_path);
+         return true;
+      }
+   }
+   return false;
+}
+
+/* Frontend to card, before a frame: save RAM the frontend changed, as when it loads a save, is
+ * written to the image, and the card is reinserted so MAME reads the new contents. */
+void memcard_sync_in(void)
+{
+   if (!memcard_size || !memcmp(memcard_sram, memcard_shadow, memcard_size))
+      return;
+   if (!memcard_write_file())
+      return;
+   memcpy(memcard_shadow, memcard_sram, memcard_size);
+
+   running_machine *machine = mame_machine_manager::instance() ? mame_machine_manager::instance()->machine() : nullptr;
+   if (!machine)
+      return;
+   for (device_image_interface &image : image_interface_enumerator(machine->root_device()))
+   {
+      for (const auto &card : sram_memcards)
+      {
+         if (strcmp(image.device().shortname(), card.device))
+            continue;
+         image.unload();
+         auto [err, message] = image.load(memcard_path);
+         if (err)
+            log_cb(RETRO_LOG_ERROR, "Reinserting the memory card %s failed: %s\n", memcard_path, message.c_str());
+         return;
+      }
+   }
+}
+
+/* Card to frontend, after a frame: writes MAME made to the card image are copied into save RAM. */
+void memcard_sync_out(void)
+{
+   if (!memcard_size)
+      return;
+
+   FILE *file = fopen(memcard_path, "rb");
+   if (!file)
+   {
+      log_cb(RETRO_LOG_ERROR, "Cannot read the memory card image %s\n", memcard_path);
+      return;
+   }
+   size_t got = fread(memcard_read, 1, memcard_size, file);
+   fclose(file);
+   if (got == memcard_size && memcmp(memcard_read, memcard_shadow, memcard_size))
+   {
+      memcpy(memcard_shadow, memcard_read, memcard_size);
+      memcpy(memcard_sram, memcard_read, memcard_size);
+   }
+}
+
 void Extract_AllPath(const char *srcpath)
 {
    if (!srcpath[0])
@@ -609,16 +850,28 @@ static int execute_game(char *path)
    char tmp_dir[4096];
    int gameRot     = 0;
    int driverIndex = 0;
+   bool sole_system_media = false;
    FirstTimeUpdate = 1;
+   memcard_size = 0;
 
    /* Find if the driver exists for MgameName.
     * If not, check if a driver exists for MsystemName.
-    * Otherwise, exit. */
+    * If not, a core built with a single machine treats the content as that machine's media. */
    if (getGameInfo(MgameName, &gameRot, &driverIndex, &arcade) == 0)
    {
       log_cb(RETRO_LOG_ERROR, "Driver not found: %s\n", MgameName);
       if (getGameInfo(MsystemName, &gameRot, &driverIndex, &arcade) == 0)
+      {
+         const char *sole = sole_system_name();
+
          log_cb(RETRO_LOG_ERROR, "System not found: %s\n", MsystemName);
+         if (sole && getGameInfo(sole, &gameRot, &driverIndex, &arcade))
+         {
+            snprintf(MsystemName, sizeof(MsystemName), "%s", sole);
+            sole_system_media = true;
+            log_cb(RETRO_LOG_INFO, "Content is media for %s, the only system in this core\n", sole);
+         }
+      }
    }
 
    /* Handle case where Arcade game exists and game on a System also. */
@@ -638,7 +891,25 @@ static int execute_game(char *path)
 
    if (!boot_to_osd_enable && g_rom_dir[0])
    {
-      if (softlist_enable)
+      if (sole_system_media)
+      {
+         char media[64];
+         char card[64];
+         const game_driver &driver = driver_list::driver(driverIndex);
+
+#ifdef __EMSCRIPTEN__
+         adopt_loose_roms(driver, g_rom_dir);
+#endif
+         Add_Option(MsystemName);
+         Add_Option(media_switch_for_file(driver, gameName, media, sizeof(media)) ? media : mediaType);
+         Add_Option(gameName);
+         if (memcard_prepare(driver, card, sizeof(card)))
+         {
+            Add_Option(card);
+            Add_Option(memcard_path);
+         }
+      }
+      else if (softlist_enable)
       {
          if (!arcade)
          {
