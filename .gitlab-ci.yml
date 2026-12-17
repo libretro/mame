@@ -6,6 +6,7 @@
     MAKEFILE: Makefile.libretro
     CORENAME: mame
     REGENIE: 0
+    VERBOSE: 0
 
 # Core definitions
 include:
