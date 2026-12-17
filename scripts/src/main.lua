@@ -198,6 +198,9 @@ end
 			}
 		elseif _OPTIONS["targetos"]=="osx" then
 			targetextension ".dylib"
+		elseif _OPTIONS["LIBRETRO_LIBOUNCE"]=="1" then
+			targetsuffix "_libretro_libounce"
+			targetextension ".elf"
 		else
 			targetsuffix "_libretro"
 		end

@@ -304,16 +304,25 @@ ifneq (,$(or $(findstring webos,$(CROSS_COMPILE)),$(findstring starfish,$(CROSS_
 endif
 
 ifeq ($(platform),libounce)
+	TARGET_ELF := $(TARGET)_libretro_$(platform).elf
+	TARGET_NRO := $(TARGET_ELF:.elf=.nro)
 	LIBRETRO_CPU :=
 	FORCE_DRC_C_BACKEND := 1
 	PTR64 := 1
-	include $(DEVKITPRO)/libounce/switch2_cpu.mk
+	include $(DEVKITPRO)/libounce/switch2_rules
 	TOOLCHAIN_PREFIX = $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
 	PLATFLAGS += NOASM=1 ARCHITECTURE= USE_QTDEBUG=0 PLATFORM=arm64 TARGETOS=linux
 	PLATFLAGS += OVERRIDE_CC=$(TOOLCHAIN_PREFIX)gcc OVERRIDE_CXX=$(TOOLCHAIN_PREFIX)g++
 	PLATFLAGS += OVERRIDE_LD=$(TOOLCHAIN_PREFIX)ld OVERRIDE_AR=$(TOOLCHAIN_PREFIX)ar
 	PLATFLAGS += CROSS_BUILD=1 DONT_USE_NETWORK=1 NO_OPENGL=1
-	ARCHOPTS := $(SWITCH2_CPU) -mtp=soft -ftls-model=initial-exec -include $(CURDIR)/src/osd/libretro/switch/switch_compat.h -I$(CURDIR)/src/osd/libretro/switch/include -DSDLMAME_NO64BITIO -DASIO_DISABLE_SERIAL_PORT -D__SWITCH__ -D__SWITCH2__ -I$(DEVKITPRO)/libounce/include -idirafter $(DEVKITPRO)/portlibs/switch2/include
+	PLATFLAGS += LIBRETRO_LIBOUNCE=1
+	ARCHOPTS := $(SWITCH2_CPU) -mtp=soft -ftls-model=initial-exec \
+		-include $(CURDIR)/src/osd/libretro/switch/switch_compat.h \
+		-I$(CURDIR)/src/osd/libretro/switch/include \
+		-DSDLMAME_NO64BITIO -DASIO_DISABLE_SERIAL_PORT \
+		-D__SWITCH__ -D__SWITCH2__ \
+		-I$(DEVKITPRO)/libounce/include \
+		-idirafter $(DEVKITPRO)/portlibs/switch2/include
 	export CPPFLAGS := $(subst -I,-idirafter ,$(CPPFLAGS))
 	SWITCH2_SPECS := $(if $(findstring switch_shared.specs,$(LDFLAGS)),,-specs=$(DEVKITPRO)/libounce/switch_shared.specs)
 	BUILDFLAGS += LDOPTS="$(SWITCH2_SPECS) -L$(CURDIR)/libounce/stubs -Wl,-Bsymbolic -Wl,-soname,mame_libretro_libounce.nro"
@@ -384,6 +393,9 @@ ifeq ($(platform),libounce)
 	for l in dl rt util pthread; do $(TOOLCHAIN_PREFIX)ar rcs libounce/stubs/lib$$l.a; done
 endif
 	$(MAKE) $(BUILDFLAGS) $(PLATFLAGS) $(TARGETFLAGS)
+ifeq ($(platform),libounce)
+	elf2nro $(TARGET_ELF) $(TARGET_NRO) $(NROFLAGS)
+endif
 ifeq ($(platform),libnx)
 	$(MAKE) -f Makefile.libretro platform=libnx libnx_combine
 endif

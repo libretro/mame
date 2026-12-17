@@ -251,6 +251,10 @@ newoption {
 	description = "Specify tvOS target when building using libretro"
 }
 
+newoption {
+	trigger = "LIBRETRO_LIBOUNCE",
+	description = "Specify libounce target when building using libretro"
+}
 
 if not _OPTIONS["USE_QTDEBUG"] then
 	if _OPTIONS["targetos"]=="windows" or _OPTIONS["targetos"]=="macosx" or _OPTIONS["targetos"]=="solaris" or _OPTIONS["targetos"]=="haiku" or _OPTIONS["targetos"] == "asmjs" then
