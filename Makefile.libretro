@@ -190,6 +190,14 @@ TARGETOS = linux
 	PTR64 := 0
 endif
 
+ifeq ($(platform),unix)
+	ifeq ($(UNAME_M),aarch64)
+		BUILDFLAGS += LDOPTS=-fuse-ld=gold
+		BUILDFLAGS += LDOPTS+=-Wl,--long-plt
+		BUILDFLAGS += OPTIMIZE=s
+	endif
+endif
+
 ifeq ($(platform),osx)
 	PLATFLAGS += DONT_USE_NETWORK=1
 	#PLATFLAGS +=OVERRIDE_CC=clang OVERRIDE_CXX=clang++
