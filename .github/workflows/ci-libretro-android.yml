@@ -1,6 +1,14 @@
 name: CI (Libretro - Android ARM64)
 
 on:
+  workflow_dispatch:
+    inputs:
+      subtarget:
+        description: SUBTARGET (empty = all of MAME)
+        type: string
+        default: tiny
+        required: false
+
   push:
   pull_request:
 
@@ -20,24 +28,40 @@ jobs:
           ndk-version: r29
 
       - uses: actions/checkout@v7
-
       - name: Build
         shell: bash
+        env:
+          SUBTARGET_INPUT: ${{ github.event.inputs.subtarget }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           export TOOLCHAIN=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64
           export API=30
           export ANDROID_NDK_LLVM="$TOOLCHAIN"
           export ANDROID_NDK_ARM64="$TOOLCHAIN/bin/aarch64-linux-android24"
 
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            SUB="$SUBTARGET_INPUT"
+          else
+            SUB=tiny
+          fi
+
           echo "NDK=$ANDROID_NDK_HOME"
           echo "LLVM=$ANDROID_NDK_LLVM"
           echo "ARM64=$ANDROID_NDK_ARM64"
+          echo "SUBTARGET=${SUB:-all}"
 
-          make -f Makefile.libretro \
-            platform=android-arm64 \
-            OVERRIDE_CC="$TOOLCHAIN/bin/aarch64-linux-android${API}-clang" \
-            OVERRIDE_CXX="$TOOLCHAIN/bin/aarch64-linux-android${API}-clang++" \
-            OVERRIDE_AR="$TOOLCHAIN/bin/llvm-ar" \
-            WITH_ANDROID="30" \
-            CROSS_BUILD=1 \
-            -j$(nproc)
+          make_args=(
+            -f Makefile.libretro
+            platform=android-arm64
+            OVERRIDE_CC="$TOOLCHAIN/bin/aarch64-linux-android${API}-clang"
+            OVERRIDE_CXX="$TOOLCHAIN/bin/aarch64-linux-android${API}-clang++"
+            OVERRIDE_AR="$TOOLCHAIN/bin/llvm-ar"
+            WITH_ANDROID=30
+            CROSS_BUILD=1
+          )
+
+          if [[ -n "$SUB" ]]; then
+            make_args+=("SUBTARGET=$SUB")
+          fi
+
+          make "${make_args[@]}" -j"$(nproc)"

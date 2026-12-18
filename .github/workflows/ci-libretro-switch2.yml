@@ -1,0 +1,56 @@
+name: CI (Libretro - Switch 2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      subtarget:
+        description: SUBTARGET (empty = all of MAME)
+        type: string
+        default: tiny
+        required: false
+
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        shell: bash
+        env:
+          SUBTARGET_INPUT: ${{ github.event.inputs.subtarget }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            SUB="$SUBTARGET_INPUT"
+          else
+            SUB=tiny
+          fi
+
+          echo "SUBTARGET=${SUB:-all}"
+
+          docker run --rm --user root \
+            -e SUB="$SUB" \
+            -v "$PWD":/src \
+            -w /src \
+            reallibretroretroarch/libretro-build-libounce-devkitpro:latest \
+            bash -c '
+              git config --global --add safe.directory "*"
+              export OUNCE_SHARED=1
+              source $DEVKITPRO/switch2vars.sh
+
+              make_args=(
+                -f Makefile.libretro
+                platform=libounce
+              )
+
+              if [[ -n "$SUB" ]]; then
+                make_args+=("SUBTARGET=$SUB")
+              fi
+
+              make "${make_args[@]}" -j"$(nproc)"
+            '

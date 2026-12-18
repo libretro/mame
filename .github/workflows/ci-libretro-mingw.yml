@@ -1,6 +1,14 @@
 name: CI (libretro - Windows MingW)
 
 on:
+  workflow_dispatch:
+    inputs:
+      subtarget:
+        description: SUBTARGET (empty = all of MAME)
+        type: string
+        default: tiny
+        required: false
+
   push:
   pull_request:
 

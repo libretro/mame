@@ -1,6 +1,14 @@
 name: CI (Libretro - Linux x86_64)
 
 on:
+  workflow_dispatch:
+    inputs:
+      subtarget:
+        description: SUBTARGET (empty = all of MAME)
+        type: string
+        default: tiny
+        required: false
+
   push:
   pull_request:
 
@@ -30,8 +38,26 @@ jobs:
             mesa-common-dev
 
       - name: Build
+        shell: bash
+        env:
+          SUBTARGET_INPUT: ${{ github.event.inputs.subtarget }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          make -f Makefile.libretro \
-            platform=linux \
-            -j$(nproc)
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            SUB="$SUBTARGET_INPUT"
+          else
+            SUB=tiny
+          fi
 
+          echo "SUBTARGET=${SUB:-all}"
+
+          make_args=(
+            -f Makefile.libretro
+            platform=linux
+          )
+
+          if [[ -n "$SUB" ]]; then
+            make_args+=("SUBTARGET=$SUB")
+          fi
+
+          make "${make_args[@]}" -j"$(nproc)"

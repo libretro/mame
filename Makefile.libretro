@@ -304,7 +304,7 @@ ifneq (,$(or $(findstring webos,$(CROSS_COMPILE)),$(findstring starfish,$(CROSS_
 endif
 
 ifeq ($(platform),libounce)
-	TARGET_ELF := $(TARGET)_libretro_$(platform).elf
+	TARGET_ELF := $(if $(SUBTARGET),$(TARGET)$(SUBTARGET),$(TARGET))_libretro_$(platform).elf
 	TARGET_NRO := $(TARGET_ELF:.elf=.nro)
 	LIBRETRO_CPU :=
 	FORCE_DRC_C_BACKEND := 1
@@ -325,7 +325,7 @@ ifeq ($(platform),libounce)
 		-idirafter $(DEVKITPRO)/portlibs/switch2/include
 	export CPPFLAGS := $(subst -I,-idirafter ,$(CPPFLAGS))
 	SWITCH2_SPECS := $(if $(findstring switch_shared.specs,$(LDFLAGS)),,-specs=$(DEVKITPRO)/libounce/switch_shared.specs)
-	BUILDFLAGS += LDOPTS="$(SWITCH2_SPECS) -L$(CURDIR)/libounce/stubs -Wl,-Bsymbolic -Wl,-soname,mame_libretro_libounce.nro"
+	BUILDFLAGS += LDOPTS="$(SWITCH2_SPECS) -L$(CURDIR)/libounce/stubs -Wl,-Bsymbolic -Wl,-soname,$(TARGET_NRO)"
 	BUILDFLAGS += OPTIMIZE=2
 endif
 

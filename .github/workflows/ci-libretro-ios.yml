@@ -1,6 +1,14 @@
 name: CI (Libretro - iOS)
 
 on:
+  workflow_dispatch:
+    inputs:
+      subtarget:
+        description: SUBTARGET (empty = all of MAME)
+        type: string
+        default: tiny
+        required: false
+
   push:
   pull_request:
 
@@ -16,7 +24,26 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app
 
       - name: Build
+        shell: bash
+        env:
+          SUBTARGET_INPUT: ${{ github.event.inputs.subtarget }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          make -f Makefile.libretro \
-            platform=ios \
-            -j$(sysctl -n hw.ncpu)
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            SUB="$SUBTARGET_INPUT"
+          else
+            SUB=tiny
+          fi
+
+          echo "SUBTARGET=${SUB:-all}"
+
+          make_args=(
+            -f Makefile.libretro
+            platform=ios
+          )
+
+          if [[ -n "$SUB" ]]; then
+            make_args+=("SUBTARGET=$SUB")
+          fi
+
+          make "${make_args[@]}" -j"$(sysctl -n hw.ncpu)"
