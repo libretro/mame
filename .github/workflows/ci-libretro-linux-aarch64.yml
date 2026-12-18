@@ -1,0 +1,54 @@
+name: CI (Libretro - Linux aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      subtarget:
+        description: SUBTARGET (empty = all of MAME)
+        type: string
+        default: tiny
+        required: false
+
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        shell: bash
+        env:
+          SUBTARGET_INPUT: ${{ github.event.inputs.subtarget }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            SUB="$SUBTARGET_INPUT"
+          else
+            SUB=tiny
+          fi
+
+          echo "SUBTARGET=${SUB:-all}"
+
+          docker run --rm --user root \
+            -e SUB="$SUB" \
+            -v "$PWD":/src \
+            -w /src \
+            reallibretroretroarch/libretro-build-aarch64-ubuntu:latest \
+            bash -c '
+              git config --global --add safe.directory "*"
+
+              make_args=(
+                -f Makefile.libretro
+                platform=linux
+              )
+
+              if [[ -n "$SUB" ]]; then
+                make_args+=("SUBTARGET=$SUB")
+              fi
+
+              make "${make_args[@]}" -j"$(nproc)"
+            '
